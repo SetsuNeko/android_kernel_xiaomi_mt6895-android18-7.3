@@ -2989,7 +2989,7 @@ int kbase_csf_firmware_load_init(struct kbase_device *kbdev)
 	version_major = mcu_fw->data[5];
 
 	if (version_major != FIRMWARE_HEADER_VERSION_MAJOR ||
-	    version_minor != FIRMWARE_HEADER_VERSION_MINOR) {
+	    (version_minor != FIRMWARE_HEADER_VERSION_MINOR && version_minor != 1)) {
 		dev_err(kbdev->dev, "Firmware header version %d.%d not understood\n", version_major,
 			version_minor);
 		ret = -EINVAL;

@@ -58,6 +58,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <trace/events/skb.h>
+#include <trace/hooks/net.h>
 
 static void udpv6_destruct_sock(struct sock *sk)
 {
@@ -1039,6 +1040,7 @@ static int udp6_unicast_rcv_skb(struct sock *sk, struct sk_buff *skb,
 	if (inet_get_convert_csum(sk) && uh->check)
 		skb_checksum_try_convert(skb, IPPROTO_UDP, ip6_compute_pseudo);
 
+	trace_android_vh_udp_unicast_rcv_skb(skb, sk);
 	ret = udpv6_queue_rcv_skb(sk, skb);
 
 	/* a return value > 0 means to resubmit the input */
@@ -1255,8 +1257,11 @@ void udp_v6_early_demux(struct sk_buff *skb)
 	skb->destructor = sock_pfree;
 	dst = rcu_dereference(sk->sk_rx_dst);
 
-	if (dst)
+	/* A dual-stack socket can cache an IPv4 dst. */
+	if (dst && dst->ops->family == AF_INET6)
 		dst = dst_check(dst, sk->sk_rx_dst_cookie);
+	else
+		dst = NULL;
 	if (dst) {
 		/* set noref for now.
 		 * any place which wants to hold dst has to call
@@ -1563,6 +1568,7 @@ do_udp_sendmsg:
 				return -EAFNOSUPPORT;
 			}
 			dst = NULL;
+			trace_android_vh_uplink_send_msg(sk);
 			goto do_append_data;
 		}
 		release_sock(sk);
@@ -1608,6 +1614,9 @@ do_udp_sendmsg:
 		fl6->flowlabel = np->flow_label;
 		connected = true;
 	}
+
+	trace_android_vh_udp_v6_sendmsg(sk, daddr, fl6->fl6_dport);
+	trace_android_vh_uplink_send_msg(sk);
 
 	if (!fl6->flowi6_oif)
 		fl6->flowi6_oif = READ_ONCE(sk->sk_bound_dev_if);

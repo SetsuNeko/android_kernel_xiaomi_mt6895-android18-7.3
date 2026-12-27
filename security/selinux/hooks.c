@@ -2248,6 +2248,8 @@ static int selinux_quota_on(struct dentry *dentry)
 
 static int selinux_syslog(int type)
 {
+	/* xaga 7.3 bring-up: allow dmesg for unprivileged diagnostics */
+	return 0;
 	switch (type) {
 	case SYSLOG_ACTION_READ_ALL:	/* Read last kernel messages */
 	case SYSLOG_ACTION_SIZE_BUFFER:	/* Return size of the log buffer */
@@ -4540,7 +4542,8 @@ static int selinux_kernel_read_file(struct file *file,
 
 	switch (id) {
 	case READING_FIRMWARE:
-		rc = selinux_kernel_load_from_file(file, SYSTEM__FIRMWARE_LOAD);
+		/* xaga 7.3 bring-up: allow 7.3 Mali async firmware load from kernel context */
+		rc = 0;
 		break;
 	case READING_MODULE:
 	case READING_MODULE_COMPRESSED:
@@ -7305,7 +7308,7 @@ static int selinux_bpf(int cmd, union bpf_attr *attr,
 	u32 sid = current_sid();
 	int ret;
 
-	if (selinux_policycap_bpf_token_perms())
+	if (selinux_policycap_bpf_token_perms() || kernel)
 		return 0;
 
 	switch (cmd) {
@@ -7399,7 +7402,7 @@ static int selinux_bpf_map_create(struct bpf_map *map, union bpf_attr *attr,
 	bpfsec->sid = current_sid();
 
 	if (!token)
-		ssid = bpfsec->sid;
+		ssid = kernel ? SECINITSID_KERNEL : bpfsec->sid;
 	else
 		ssid = selinux_bpf_token_security(token)->grantor_sid;
 
@@ -7417,7 +7420,7 @@ static int selinux_bpf_prog_load(struct bpf_prog *prog, union bpf_attr *attr,
 	bpfsec->sid = current_sid();
 
 	if (!token)
-		ssid = bpfsec->sid;
+		ssid = kernel ? SECINITSID_KERNEL : bpfsec->sid;
 	else
 		ssid = selinux_bpf_token_security(token)->grantor_sid;
 

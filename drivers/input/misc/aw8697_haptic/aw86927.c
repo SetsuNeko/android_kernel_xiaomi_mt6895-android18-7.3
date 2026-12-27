@@ -2766,12 +2766,12 @@ static ssize_t aw86927_ram_show(struct device *dev,
 	aw86927_haptic_raminit(aw86927, true);
 	aw86927_haptic_stop(aw86927);
 	aw86927_set_base_addr(aw86927);
-	len += snprintf(buf + len, PAGE_SIZE - len, "aw86927_haptic_ram:\n");
-	for (i = 0; i < aw86927->ram.len; i++) {
+	len += sysfs_emit_at(buf, len, "aw86927_haptic_ram:\n");
+	for (i = 0; i < aw86927->ram.len && len < PAGE_SIZE - 5; i++) {
 		aw86927_read_ram_data(aw86927, &reg_val);
-		len += snprintf(buf + len, PAGE_SIZE - len, "%02X,", reg_val);
+		len += sysfs_emit_at(buf, len, "%02X,", reg_val);
 	}
-	len += snprintf(buf + len, PAGE_SIZE - len, "\n");
+	len += sysfs_emit_at(buf, len, "\n");
 	/* RAMINIT Disable */
 	aw86927_haptic_raminit(aw86927, false);
 	return len;
@@ -4724,12 +4724,12 @@ int aw86927_haptics_upload_effect(struct input_dev *dev,
 				aw_dbg("%s: aw86927->effect_id=%d , aw86927->activate_mode = %d\n",
 					__func__, aw86927->effect_id,
 					aw86927->activate_mode);
-				length_ms = aw86927_effect_length_ms(
-						aw86927->effect_id);
+				/* Match stock 5.10 xaga haptic.ko: prefer DT wf play_rate_us (20-28ms) */
+				length_ms = aw86927->predefined[
+					aw86927->effect_id].play_rate_us / 1000;
 				if (!length_ms)
-					length_ms = aw86927->predefined[
-						aw86927->effect_id].play_rate_us
-							/ 1000;
+					length_ms = aw86927_effect_length_ms(
+						aw86927->effect_id);
 				/*second data*/
 				data[1] = length_ms / 1000;
 				/*millisecond data*/

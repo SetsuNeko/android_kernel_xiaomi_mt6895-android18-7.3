@@ -1001,6 +1001,9 @@ int gpufreq_set_limit(enum gpufreq_target target,
 	if (ret)
 		goto done;
 
+	if (limiter == LIMIT_POWERHAL)
+		limiter = LIMIT_FPSGO;
+
 	GPUFREQ_LOGD("target: %s, limiter: %d, ceiling_info: %d, floor_info: %d",
 		target == TARGET_STACK ? "STACK" : "GPU",
 		limiter, ceiling_info, floor_info);
@@ -1425,6 +1428,9 @@ int gpufreq_switch_limit(enum gpufreq_target target,
 	ret = gpufreq_validate_target(&target);
 	if (ret)
 		goto done;
+
+	if (limiter == LIMIT_POWERHAL)
+		limiter = LIMIT_FPSGO;
 
 	/* implement on EB */
 	if (g_gpueb_support) {

@@ -353,7 +353,7 @@ static int limit_table_proc_show(struct seq_file *m, void *v)
 		"[id]", "[name]", "[priority]",
 		"[ceiling]", "[floor]", "[c_enable]", "[f_enable]");
 
-	for (i = 0; i < LIMIT_NUM; i++) {
+	for (i = 0; i <= LIMIT_FPSGO; i++) {
 		seq_printf(m, "%4d %15s %11d %10d %8d %11d %11d\n",
 			i, limit_table[i].name,
 			limit_table[i].priority,
