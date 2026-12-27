@@ -18,7 +18,7 @@ module_param(mml_dbgtp_dump, int, 0644);
 #define dbgtp_msg(fmt, args...) \
 do { \
 	if (mml_dbgtp_msg) \
-		_mml_log("[dbgtp]" fmt, ##args); \
+		pr_info("[mml][dbgtp]" fmt "\n", ##args); \
 	else \
 		mml_msg("[dbgtp]" fmt, ##args); \
 } while (0)
