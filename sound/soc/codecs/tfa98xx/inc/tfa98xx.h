@@ -158,6 +158,9 @@ struct tfa98xx {
 	int power_gpio;
 	int irq_gpio;
 	int spk_sw_gpio;
+	struct gpio_desc *reset_gpiod;
+	struct gpio_desc *irq_gpiod;
+	struct gpio_desc *spk_sw_gpiod;
 	enum tfa_reset_polarity reset_polarity;
 	struct list_head list;
 	struct tfa_device *tfa;

@@ -20,6 +20,7 @@
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
 #include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/firmware.h>
@@ -1409,13 +1410,13 @@ static int tfa98xx_set_profile(struct snd_kcontrol *kcontrol,
 #if defined(CONFIG_TARGET_PRODUCT_MATISSE) || defined(CONFIG_TARGET_PRODUCT_RUBENS) || defined(CONFIG_TARGET_PRODUCT_XAGA) || defined(CONFIG_TARGET_PRODUCT_REMBRANDT) || defined(CONFIG_TARGET_PRODUCT_PEARL)
 			pr_info("%s select profile is %d ", __func__, tfa98xx_mixer_profile);
 			if (1 == tfa98xx_mixer_profile) {
-				if (gpio_is_valid(tfa98xx->spk_sw_gpio)) {
-					gpio_direction_output(tfa98xx->spk_sw_gpio, 1);
+				if (tfa98xx->spk_sw_gpiod) {
+					gpiod_set_raw_value_cansleep(tfa98xx->spk_sw_gpiod, 1);
 					pr_info("%s gpio pull high", __func__);
 				}
 			} else {
-				if (gpio_is_valid(tfa98xx->spk_sw_gpio)) {
-					gpio_direction_output(tfa98xx->spk_sw_gpio, 0);
+				if (tfa98xx->spk_sw_gpiod) {
+					gpiod_set_raw_value_cansleep(tfa98xx->spk_sw_gpiod, 0);
 					pr_info("%s gpio pull low", __func__);
 				}
 			}
@@ -2524,7 +2525,7 @@ static void tfa98xx_tapdet_check_update(struct tfa98xx *tfa98xx)
 		(tfa98xx->tapdet_profiles & (1 << tfa98xx->profile)))
 		enable = true;
 
-	if (!gpio_is_valid(tfa98xx->irq_gpio)) {
+	if (!tfa98xx->irq_gpiod) {
 		/* interrupt not available, setup polling mode */
 		tfa98xx->tapdet_poll = true;
 		if (enable)
@@ -3350,8 +3351,8 @@ static int tfa98xx_mute(struct snd_soc_dai *dai, int mute, int stream)
 		tfa_dev_stop(tfa98xx->tfa);
 		tfa98xx->dsp_init = TFA98XX_DSP_INIT_STOPPED;
 #if defined(CONFIG_TARGET_PRODUCT_MATISSE) || defined(CONFIG_TARGET_PRODUCT_RUBENS) || defined(CONFIG_TARGET_PRODUCT_XAGA) || defined(CONFIG_TARGET_PRODUCT_REMBRANDT) || defined(CONFIG_TARGET_PRODUCT_PEARL)
-		if (gpio_is_valid(tfa98xx->spk_sw_gpio)) {
-			gpio_direction_output(tfa98xx->spk_sw_gpio, 0);
+		if (tfa98xx->spk_sw_gpiod) {
+			gpiod_set_raw_value_cansleep(tfa98xx->spk_sw_gpiod, 0);
 		}
 #endif
 		mutex_unlock(&tfa98xx->dsp_lock);
@@ -3603,11 +3604,11 @@ static irqreturn_t tfa98xx_irq(int irq, void *data)
 
 static int tfa98xx_ext_reset(struct tfa98xx *tfa98xx)
 {
-	if (tfa98xx && gpio_is_valid(tfa98xx->reset_gpio)) {
+	if (tfa98xx && tfa98xx->reset_gpiod) {
 		int reset = tfa98xx->reset_polarity;
-		gpio_set_value_cansleep(tfa98xx->reset_gpio, reset);
+		gpiod_set_raw_value_cansleep(tfa98xx->reset_gpiod, reset);
 		mdelay(10);
-		gpio_set_value_cansleep(tfa98xx->reset_gpio, !reset);
+		gpiod_set_raw_value_cansleep(tfa98xx->reset_gpiod, !reset);
 		mdelay(10);
 	}
 	return 0;
@@ -4328,24 +4329,21 @@ static int tfa98xx_i2c_probe(struct i2c_client *i2c)
 	}
 
 	if (gpio_is_valid(tfa98xx->reset_gpio)) {
-		ret = devm_gpio_request_one(&i2c->dev, tfa98xx->reset_gpio,
-			GPIOF_OUT_INIT_LOW, "TFA98XX_RST");
-		if (ret)
-			return ret;
+		tfa98xx->reset_gpiod = devm_gpiod_get_optional(&i2c->dev, "reset", GPIOD_OUT_LOW);
+		if (IS_ERR(tfa98xx->reset_gpiod))
+			return PTR_ERR(tfa98xx->reset_gpiod);
 	}
 
 	if (gpio_is_valid(tfa98xx->irq_gpio)) {
-		ret = devm_gpio_request_one(&i2c->dev, tfa98xx->irq_gpio,
-			GPIOF_IN, "TFA98XX_INT");
-		if (ret)
-			return ret;
+		tfa98xx->irq_gpiod = devm_gpiod_get_optional(&i2c->dev, "irq", GPIOD_IN);
+		if (IS_ERR(tfa98xx->irq_gpiod))
+			return PTR_ERR(tfa98xx->irq_gpiod);
 	}
 
 	if (gpio_is_valid(tfa98xx->spk_sw_gpio)) {
-		ret = devm_gpio_request_one(&i2c->dev, tfa98xx->spk_sw_gpio,
-			GPIOF_OUT_INIT_LOW, "TFA98XX_SPK_SW");
-		if (ret)
-			return ret;
+		tfa98xx->spk_sw_gpiod = devm_gpiod_get_optional(&i2c->dev, "spk-sw", GPIOD_OUT_LOW);
+		if (IS_ERR(tfa98xx->spk_sw_gpiod))
+			return PTR_ERR(tfa98xx->spk_sw_gpiod);
 	}
 
 	tfa98xx->spk_id_gpio_p = of_parse_phandle(np,
