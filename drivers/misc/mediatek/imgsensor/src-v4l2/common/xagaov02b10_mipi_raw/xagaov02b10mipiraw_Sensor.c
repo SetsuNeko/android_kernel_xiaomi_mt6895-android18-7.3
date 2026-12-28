@@ -148,13 +148,37 @@ static struct SENSOR_WINSIZE_INFO_STRUCT imgsensor_winsize_info[] = {
 	{1600, 1200, 0, 0, 1600, 1200, 1600, 1200, 0000, 0000, 1600, 1200, 0, 0, 1600, 1200}, /* video */
 };
 
+static kal_uint32 g_ov02b10_last_fl = 0xffffffff;
+static kal_uint32 g_ov02b10_last_shutter = 0xffffffff;
+static kal_uint32 g_ov02b10_last_gain_reg = 0xffffffff;
+static kal_bool g_ov02b10_gph_dirty = KAL_FALSE;
+
+static void ov02b10_reset_ae_cache(void)
+{
+	g_ov02b10_last_fl = 0xffffffff;
+	g_ov02b10_last_shutter = 0xffffffff;
+	g_ov02b10_last_gain_reg = 0xffffffff;
+	g_ov02b10_gph_dirty = KAL_FALSE;
+}
+
 static void set_dummy(struct subdrv_ctx *ctx)
 {
-	OV02B10_LOG_DBG("dummyline = %d, dummypixels = %d \n", ctx->dummy_line, ctx->dummy_pixel);
+	kal_uint32 fl = ctx->frame_length;
+
+	if (fl < 0x4c5)
+		fl = 0x4c5;
+	OV02B10_LOG_DBG("dummyline = %d, dummypixels = %d fl=%u last=%u\n",
+		ctx->dummy_line, ctx->dummy_pixel, fl, g_ov02b10_last_fl);
+	if (fl == g_ov02b10_last_fl)
+		return;
 	write_cmos_sensor_8(ctx, 0xfd, 0x01);
-	write_cmos_sensor_8(ctx, 0x14, (ctx->frame_length  - 0x4c4) >> 8);
-	write_cmos_sensor_8(ctx, 0x15, (ctx->frame_length  - 0x4c4) & 0xff);
-	write_cmos_sensor_8(ctx, 0xfe, 0x02);
+	write_cmos_sensor_8(ctx, 0x14, (fl - 0x4c4) >> 8);
+	write_cmos_sensor_8(ctx, 0x15, (fl - 0x4c4) & 0xff);
+	g_ov02b10_last_fl = fl;
+	if (ctx->ae_ctrl_gph_en)
+		g_ov02b10_gph_dirty = KAL_TRUE;
+	else
+		write_cmos_sensor_8(ctx, 0xfe, 0x02);
 }	/*	set_dummy  */
 
 
@@ -219,11 +243,17 @@ static void write_shutter(struct subdrv_ctx *ctx, kal_uint32 shutter)
 			set_dummy(ctx);
 	}
 
-	// Update Shutter
-	write_cmos_sensor_8(ctx, 0xfd, 0x01);
-	write_cmos_sensor_8(ctx, 0x0e, (shutter >> 8) & 0xff);
-	write_cmos_sensor_8(ctx, 0x0f, shutter  & 0xff);
-	write_cmos_sensor_8(ctx, 0xfe, 0x02);
+	// Update Shutter (skip redundant writes; coalesce 0xfe=0x02 with set_gain under ae_ctrl_gph_en)
+	if (shutter != g_ov02b10_last_shutter) {
+		write_cmos_sensor_8(ctx, 0xfd, 0x01);
+		write_cmos_sensor_8(ctx, 0x0e, (shutter >> 8) & 0xff);
+		write_cmos_sensor_8(ctx, 0x0f, shutter & 0xff);
+		g_ov02b10_last_shutter = shutter;
+		if (ctx->ae_ctrl_gph_en)
+			g_ov02b10_gph_dirty = KAL_TRUE;
+		else
+			write_cmos_sensor_8(ctx, 0xfe, 0x02);
+	}
 	OV02B10_LOG_DBG("shutter =%d, framelength =%d\n", shutter, ctx->frame_length);
 
 }	/*	write_shutter  */
@@ -263,10 +293,7 @@ static void set_frame_length(struct subdrv_ctx *ctx, kal_uint16 frame_length)
 		ctx->frame_length = ctx->min_frame_length;
 
 	/* Extend frame length */
-	write_cmos_sensor_8(ctx, 0xfd, 0x01);
-	write_cmos_sensor_8(ctx, 0x14, (ctx->frame_length - 0x4c4) >> 8);
-	write_cmos_sensor_8(ctx, 0x15, (ctx->frame_length - 0x4c4) & 0xff);
-	write_cmos_sensor_8(ctx, 0xfe, 0x02);
+	set_dummy(ctx);
 
 	OV02B10_LOG_DBG("Framelength: set=%d/input=%d/min=%d\n",
 		ctx->frame_length, frame_length, ctx->min_frame_length);
@@ -361,26 +388,22 @@ static kal_uint16 set_gain(struct subdrv_ctx *ctx, kal_uint16 gain)
 
 	iReg = 0x10 * gain/BASEGAIN;        //change mtk gain base to sensor gain 
 
-	if(iReg<=0x10) // min Again
-	{
-		write_cmos_sensor_8(ctx,0xfd, 0x01);
-		write_cmos_sensor_8(ctx,0x22, 0x10);
-		write_cmos_sensor_8(ctx,0xfe, 0x02);	//fresh
-		OV02B10_LOG_DBG("SetGain = 16");
+	if (iReg < 0x10)
+		iReg = 0x10;
+	else if (iReg > 0xf8)
+		iReg = 0xf8;
+
+	if (iReg != g_ov02b10_last_gain_reg) {
+		write_cmos_sensor_8(ctx, 0xfd, 0x01);
+		write_cmos_sensor_8(ctx, 0x22, (kal_uint8)iReg);
+		g_ov02b10_last_gain_reg = iReg;
+		g_ov02b10_gph_dirty = KAL_TRUE;
+		OV02B10_LOG_DBG("SetGain = %d", iReg);
 	}
-	else if(iReg>= 0xf8) //max Again
-	{
-		write_cmos_sensor_8(ctx,0xfd, 0x01);
-		write_cmos_sensor_8(ctx,0x22, 0xf8);
-		write_cmos_sensor_8(ctx,0xfe, 0x02);	//fresh
-		OV02B10_LOG_DBG("SetGain = 160");
-	}
-	else
-	{
-		write_cmos_sensor_8(ctx,0xfd, 0x01);
-		write_cmos_sensor_8(ctx,0x22, (kal_uint8)iReg);
-		write_cmos_sensor_8(ctx,0xfe, 0x02);	//fresh
-		OV02B10_LOG_DBG("SetGain = %d",iReg);
+	if (g_ov02b10_gph_dirty) {
+		write_cmos_sensor_8(ctx, 0xfd, 0x01);
+		write_cmos_sensor_8(ctx, 0xfe, 0x02);
+		g_ov02b10_gph_dirty = KAL_FALSE;
 	}
 
 	return gain;
@@ -431,6 +454,7 @@ static kal_uint32 streaming_control(struct subdrv_ctx *ctx, kal_bool enable)
 	} else {
 		write_cmos_sensor_8(ctx, 0xfd, 0x03);
 		write_cmos_sensor_8(ctx, 0xc2, 0x00);
+		ov02b10_reset_ae_cache();
 	}
 	mdelay(10);
 
@@ -456,6 +480,8 @@ static void preview_setting(struct subdrv_ctx *ctx)
 	OV02B10_LOG_INF("+\n");
 	xagaov02b10_table_write_cmos_sensor(ctx, xagaov02b10_preview_setting,
 		sizeof(xagaov02b10_preview_setting) / sizeof(kal_uint16));
+	ov02b10_reset_ae_cache();
+	g_ov02b10_last_fl = imgsensor_info.pre.framelength;
 	OV02B10_LOG_INF("-\n");
 } /* preview_setting */
 
