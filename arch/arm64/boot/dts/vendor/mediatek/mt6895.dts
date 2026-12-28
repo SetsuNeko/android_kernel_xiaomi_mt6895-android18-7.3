@@ -33,6 +33,11 @@
 	#address-cells = <2>;
 	#size-cells = <2>;
 
+	sensorhub: sensorhub {
+		compatible = "mediatek,scp-sensorhub";
+		status = "okay";
+	};
+
 	aliases {
 		i2c0 = &i2c0;
 		i2c1 = &i2c1;
