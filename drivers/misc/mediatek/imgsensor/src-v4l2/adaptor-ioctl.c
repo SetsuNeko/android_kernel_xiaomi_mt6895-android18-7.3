@@ -379,6 +379,110 @@ static void vcinfo2_fill_output_format(
 	}
 }
 
+/*
+ * The Aristotle/13T userspace camera HAL consumes the newer VC info layout:
+ * 16 entries, 48 bytes each.  The sensor drivers and the rest of the kernel
+ * still use SENSOR_VC_INFO2_STRUCT (9 entries, 18 bytes each), so translate
+ * the payload only at the ioctl boundary.
+ */
+#define MAX_VC_INFO_CNT_13T		16
+
+struct single_vc_info2_13t {
+	__u16 VC_FEATURE;
+	__u16 VC_ID;
+	__u16 VC_DataType;
+	__u16 VC_SIZEH_PIXEL;
+	__u16 VC_SIZEV;
+	__u16 DT_REMAP_TO_TYPE;
+	__u16 VC_SIZEH_BYTE;
+	__u16 VC_OUTPUT_FORMAT;
+	__u16 pad;
+	__u16 reserved;
+	__u32 OB_pedestal;
+	__u32 OB_bm;
+	__u32 Adc_bit;
+	__u32 bit_depth;
+	__u32 valid_bit;
+	__u32 fs_seq;
+	__u32 dummy_padding;
+};
+
+struct sensor_vc_info2_13t {
+	__u16 VC_Num;
+	__u16 VC_PixelNum;
+	__u16 ModeSelect;
+	__u16 EXPO_Ratio;
+	__u16 ODValue;
+	__u16 RG_STATSMODE;
+	struct single_vc_info2_13t vc_info[MAX_VC_INFO_CNT_13T];
+	__u16 updated;
+	__u16 reserved;
+};
+
+static __u32 vcinfo2_13t_valid_bit(const struct SINGLE_VC_INFO2 *vc)
+{
+	switch (vc->VC_DataType) {
+	case 0x2a:
+		return 8;
+	case 0x2b:
+		return 10;
+	case 0x2c:
+		return 12;
+	case 0x2d:
+		return 14;
+	default:
+		break;
+	}
+
+	switch (vc->DT_REMAP_TO_TYPE) {
+	case MTK_MBUS_FRAME_DESC_REMAP_TO_RAW10:
+		return 10;
+	case MTK_MBUS_FRAME_DESC_REMAP_TO_RAW12:
+		return 12;
+	case MTK_MBUS_FRAME_DESC_REMAP_TO_RAW14:
+		return 14;
+	default:
+		return 0;
+	}
+}
+
+static void vcinfo2_to_vcinfo2_13t(
+		const struct SENSOR_VC_INFO2_STRUCT *vcinfo2,
+		struct sensor_vc_info2_13t *vcinfo13t)
+{
+	unsigned int i;
+
+	memset(vcinfo13t, 0, sizeof(*vcinfo13t));
+	vcinfo13t->VC_Num = vcinfo2->VC_Num;
+	if (vcinfo13t->VC_Num > MAX_VC_INFO_CNT_13T)
+		vcinfo13t->VC_Num = MAX_VC_INFO_CNT_13T;
+	vcinfo13t->VC_PixelNum = vcinfo2->VC_PixelNum;
+	vcinfo13t->ModeSelect = vcinfo2->ModeSelect;
+	vcinfo13t->EXPO_Ratio = vcinfo2->EXPO_Ratio;
+	vcinfo13t->ODValue = vcinfo2->ODValue;
+	vcinfo13t->RG_STATSMODE = vcinfo2->RG_STATSMODE;
+
+	for (i = 0;
+	     i < vcinfo13t->VC_Num && i < ARRAY_SIZE(vcinfo2->vc_info);
+	     i++) {
+		const struct SINGLE_VC_INFO2 *src = &vcinfo2->vc_info[i];
+		struct single_vc_info2_13t *dst = &vcinfo13t->vc_info[i];
+
+		dst->VC_FEATURE = src->VC_FEATURE;
+		dst->VC_ID = src->VC_ID;
+		dst->VC_DataType = src->VC_DataType;
+		dst->VC_SIZEH_PIXEL = src->VC_SIZEH_PIXEL;
+		dst->VC_SIZEV = src->VC_SIZEV;
+		dst->DT_REMAP_TO_TYPE = src->DT_REMAP_TO_TYPE;
+		dst->VC_SIZEH_BYTE = src->VC_SIZEH_BYTE;
+		dst->VC_OUTPUT_FORMAT = src->VC_OUTPUT_FORMAT;
+		dst->pad = src->pad;
+		dst->valid_bit = vcinfo2_13t_valid_bit(src);
+	}
+
+	vcinfo13t->updated = vcinfo2->updated;
+}
+
 static int g_def_fps_by_scenario(struct adaptor_ctx *ctx, void *arg)
 {
 	struct mtk_fps_by_scenario *info = arg;
@@ -408,6 +512,37 @@ static int g_pclk_by_scenario(struct adaptor_ctx *ctx, void *arg)
 		SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ_BY_SCENARIO,
 		para.u8, &len);
 
+	return 0;
+}
+
+struct mtk_pclk_by_scenario_13t {
+	__u32 scenario_id;
+	__u32 pad;
+	__u64 pclk;
+};
+
+#define VIDIOC_MTK_G_PCLK_BY_SCENARIO_13T \
+	_IOWR('M', BASE_VIDIOC_PRIVATE + 2, struct mtk_pclk_by_scenario_13t)
+
+#define VIDIOC_MTK_G_PCLK_13T \
+	_IOR('M', BASE_VIDIOC_PRIVATE + 13, __u64)
+
+static int g_pclk_by_scenario_13t(struct adaptor_ctx *ctx, void *arg)
+{
+	struct mtk_pclk_by_scenario_13t *info = arg;
+	union feature_para para;
+	u32 pclk32 = 0;
+	u32 len;
+
+	BUILD_BUG_ON(sizeof(*info) != 16);
+	para.u64[0] = info->scenario_id;
+	para.u64[1] = (u64)&pclk32;
+
+	subdrv_call(ctx, feature_control,
+		SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ_BY_SCENARIO,
+		para.u8, &len);
+
+	info->pclk = pclk32;
 	return 0;
 }
 
@@ -498,6 +633,7 @@ static int g_vcinfo_by_scenario(struct adaptor_ctx *ctx, void *arg)
 	MSDK_SENSOR_INFO_STRUCT sinfo;
 	MSDK_SENSOR_CONFIG_STRUCT config;
 	struct SENSOR_VC_INFO2_STRUCT vcinfo2;
+	struct sensor_vc_info2_13t vcinfo13t;
 #ifdef IMGSENSOR_VC_ROUTING
 	struct mtk_mbus_frame_desc fd;
 
@@ -539,7 +675,13 @@ static int g_vcinfo_by_scenario(struct adaptor_ctx *ctx, void *arg)
 	vcinfo2_fill_output_format(&vcinfo2, sinfo.SensorOutputDataFormat);
 	vcinfo2_fill_pad(&vcinfo2);
 
-	if (copy_to_user((void *)info->p_vcinfo, &vcinfo2, sizeof(vcinfo2)))
+	BUILD_BUG_ON(sizeof(struct single_vc_info2_13t) != 0x30);
+	BUILD_BUG_ON(sizeof(struct sensor_vc_info2_13t) != 0x310);
+
+	vcinfo2_to_vcinfo2_13t(&vcinfo2, &vcinfo13t);
+
+	if (copy_to_user((void *)info->p_vcinfo, &vcinfo13t,
+			 sizeof(vcinfo13t)))
 		return -EFAULT;
 
 	return 0;
@@ -589,6 +731,23 @@ static int g_llp_fll(struct adaptor_ctx *ctx, void *arg)
 static int g_pclk(struct adaptor_ctx *ctx, void *arg)
 {
 	u32 *info = arg;
+	union feature_para para;
+	u32 len;
+
+	para.u32[0] = 0;
+
+	subdrv_call(ctx, feature_control,
+		SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ,
+		para.u8, &len);
+
+	*info = para.u32[0];
+
+	return 0;
+}
+
+static int g_pclk_13t(struct adaptor_ctx *ctx, void *arg)
+{
+	__u64 *info = arg;
 	union feature_para para;
 	u32 len;
 
@@ -1392,6 +1551,7 @@ static const struct ioctl_entry ioctl_list[] = {
 	/* GET */
 	{VIDIOC_MTK_G_DEF_FPS_BY_SCENARIO, g_def_fps_by_scenario},
 	{VIDIOC_MTK_G_PCLK_BY_SCENARIO, g_pclk_by_scenario},
+	{VIDIOC_MTK_G_PCLK_BY_SCENARIO_13T, g_pclk_by_scenario_13t},
 	{VIDIOC_MTK_G_LLP_FLL_BY_SCENARIO, g_llp_fll_by_scenario},
 	{VIDIOC_MTK_G_GAIN_RANGE_BY_SCENARIO, g_gain_range_by_scenario},
 	{VIDIOC_MTK_G_MIN_SHUTTER_BY_SCENARIO, g_min_shutter_by_scenario},
@@ -1400,6 +1560,7 @@ static const struct ioctl_entry ioctl_list[] = {
 	{VIDIOC_MTK_G_PDAF_INFO_BY_SCENARIO, g_pdaf_info_by_scenario},
 	{VIDIOC_MTK_G_LLP_FLL, g_llp_fll},
 	{VIDIOC_MTK_G_PCLK, g_pclk},
+	{VIDIOC_MTK_G_PCLK_13T, g_pclk_13t},
 	{VIDIOC_MTK_G_BINNING_TYPE, g_binning_type},
 	{VIDIOC_MTK_G_TEST_PATTERN_CHECKSUM, g_test_pattern_checksum},
 	{VIDIOC_MTK_G_BASE_GAIN_ISO_N_STEP, g_base_gain_iso_n_step},
@@ -1460,4 +1621,3 @@ long adaptor_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
 
 	return ret;
 }
-
