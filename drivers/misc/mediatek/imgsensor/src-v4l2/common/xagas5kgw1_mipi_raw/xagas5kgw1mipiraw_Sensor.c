@@ -2224,7 +2224,12 @@ static struct mtk_mbus_frame_desc_entry frame_desc_prev[] = {
 		.bus.csi2 = {
 			.channel = 1,
 			.data_type = 0x2b,
-			.hsize = 580,
+			/* S5KGW1 outputs 584 pixels on the PDAF VC; matches
+			 * SENSOR_VC_INFO[0].  The 13T HAL configures CAMSV
+			 * directly from this size and the SENINF size checker
+			 * rejects 584 against 580.
+			 */
+			.hsize = 584,
 			.vsize = 3472,
 			.user_data_desc = VC_PDAF_STATS,
 		},
@@ -2244,7 +2249,7 @@ static struct mtk_mbus_frame_desc_entry frame_desc_vid[] = {
 		.bus.csi2 = {
 			.channel = 1,
 			.data_type = 0x2b,
-			.hsize = 580,
+			.hsize = 584,
 			.vsize = 2592,
 			.user_data_desc = VC_PDAF_STATS,
 		},
@@ -2405,4 +2410,3 @@ const struct subdrv_entry xagas5kgw1_mipi_raw_entry = {
 	.pw_seq_cnt = ARRAY_SIZE(pw_seq),
 	.ops = &ops,
 };
-
