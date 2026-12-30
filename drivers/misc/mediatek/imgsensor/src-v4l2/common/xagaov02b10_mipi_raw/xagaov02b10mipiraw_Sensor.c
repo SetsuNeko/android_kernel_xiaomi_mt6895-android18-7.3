@@ -349,11 +349,17 @@ static void set_shutter_frame_length(struct subdrv_ctx *ctx, kal_uint16 shutter,
 		set_dummy(ctx);
 	}
 
-	// Update Shutter
-	write_cmos_sensor_8(ctx, 0xfd, 0x01);
-	write_cmos_sensor_8(ctx, 0x0e, (shutter >> 8) & 0xff);
-	write_cmos_sensor_8(ctx, 0x0f,  shutter  & 0xff);
-	write_cmos_sensor_8(ctx, 0xfe, 0x02);
+	// Update Shutter (skip redundant writes; coalesce 0xfe=0x02 under ae_ctrl_gph_en)
+	if (shutter != g_ov02b10_last_shutter) {
+		write_cmos_sensor_8(ctx, 0xfd, 0x01);
+		write_cmos_sensor_8(ctx, 0x0e, (shutter >> 8) & 0xff);
+		write_cmos_sensor_8(ctx, 0x0f,  shutter  & 0xff);
+		g_ov02b10_last_shutter = shutter;
+		if (ctx->ae_ctrl_gph_en)
+			g_ov02b10_gph_dirty = KAL_TRUE;
+		else
+			write_cmos_sensor_8(ctx, 0xfe, 0x02);
+	}
 	OV02B10_LOG_DBG("set shutter =%d, framelength =%d\n", shutter, ctx->frame_length);
 
 }	/* set_shutter_frame_length */
@@ -1405,12 +1411,19 @@ static kal_uint32 set_test_pattern_mode(struct subdrv_ctx *ctx, kal_bool enable)
 {
 	OV02B10_LOG_DBG("enable: %d\n", enable);
 
+	if (enable == ctx->test_pattern)
+		return ERROR_NONE;
+
+	/* OV02B10 is an 8-bit addr / 8-bit data sensor; write_cmos_sensor() sent
+	 * 4-byte 16-bit [00 fd 00 03] / [00 63 00 00] writes that corrupted Page 1
+	 * regs 0x00..0x02 after any AE update, causing 1600x1201 Grab_Err resets.
+	 */
 	if (enable) {
-		write_cmos_sensor(ctx, 0xfd, 0x03);
-		write_cmos_sensor(ctx, 0x63, 0x01);
+		write_cmos_sensor_8(ctx, 0xfd, 0x03);
+		write_cmos_sensor_8(ctx, 0x63, 0x01);
 	} else {
-		write_cmos_sensor(ctx, 0xfd, 0x03);
-		write_cmos_sensor(ctx, 0x63, 0x00);
+		write_cmos_sensor_8(ctx, 0xfd, 0x03);
+		write_cmos_sensor_8(ctx, 0x63, 0x00);
 	}
 
 	ctx->test_pattern = enable;
