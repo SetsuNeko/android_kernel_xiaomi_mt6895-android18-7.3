@@ -238,11 +238,11 @@ static void lcm_panel_init(struct lcm *ctx)
 		ctx->error = PTR_ERR(ctx->reset_gpio);
 		return;
 	}
-	gpiod_set_value(ctx->reset_gpio, 1);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 	usleep_range(10 * 1000, (10 * 1000)+20);
-	gpiod_set_value(ctx->reset_gpio, 0);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 	usleep_range(1 * 1000, (1 * 1000)+20);
-	gpiod_set_value(ctx->reset_gpio, 1);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 	usleep_range(10 * 1000, (10 * 1000)+20);
 	devm_gpiod_put(ctx->dev, ctx->reset_gpio);
 	push_table(ctx, lcm_init_setting, sizeof(lcm_init_setting) / sizeof(struct LCM_setting_table));
@@ -278,14 +278,14 @@ static int lcm_unprepare(struct drm_panel *panel)
 				__func__, PTR_ERR(ctx->reset_gpio));
 			return PTR_ERR(ctx->reset_gpio);
 		}
-		gpiod_set_value(ctx->reset_gpio, 0);
+		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 		devm_gpiod_put(ctx->dev, ctx->reset_gpio);
 		ktz8863a_brightness_set(0);
 		ktz8863a_bias_enable(0);
 		/*LED EN Power off */
 		ctx->leden_gpio =
 		    devm_gpiod_get_index(ctx->dev, "leden", 0, GPIOD_OUT_HIGH);
-		gpiod_set_value(ctx->leden_gpio, 0);
+		gpiod_set_value_cansleep(ctx->leden_gpio, 0);
 		devm_gpiod_put(ctx->dev, ctx->leden_gpio);
 		udelay(1000);
 		/* DVDD Power off */
@@ -296,7 +296,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 				__func__, PTR_ERR(ctx->dvdd_gpio));
 			return PTR_ERR(ctx->dvdd_gpio);
 		}
-		gpiod_set_value(ctx->dvdd_gpio, 0);
+		gpiod_set_value_cansleep(ctx->dvdd_gpio, 0);
 		devm_gpiod_put(ctx->dev, ctx->dvdd_gpio);
 		udelay(1000);
 		/* VDDI Power off */
@@ -311,7 +311,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 				__func__, PTR_ERR(ctx->dvdd_gpio));
 			return PTR_ERR(ctx->dvdd_gpio);
 		}
-		gpiod_set_value(ctx->dvdd_gpio, 0);
+		gpiod_set_value_cansleep(ctx->dvdd_gpio, 0);
 		devm_gpiod_put(ctx->dev, ctx->dvdd_gpio);
 	}
 	ctx->error = 0;
@@ -339,7 +339,7 @@ static int lcm_prepare(struct drm_panel *panel)
 				__func__, PTR_ERR(ctx->cam_gpio));
 			return PTR_ERR(ctx->cam_gpio);
 		}
-		gpiod_set_value(ctx->cam_gpio, 1);
+		gpiod_set_value_cansleep(ctx->cam_gpio, 1);
 		devm_gpiod_put(ctx->dev, ctx->cam_gpio);
 		/*DVDD -----> GPIO3*/
 		ctx->dvdd_gpio = devm_gpiod_get_index(ctx->dev,
@@ -349,7 +349,7 @@ static int lcm_prepare(struct drm_panel *panel)
 				__func__, PTR_ERR(ctx->dvdd_gpio));
 			return PTR_ERR(ctx->dvdd_gpio);
 		}
-		gpiod_set_value(ctx->dvdd_gpio, 1);
+		gpiod_set_value_cansleep(ctx->dvdd_gpio, 1);
 		devm_gpiod_put(ctx->dev, ctx->dvdd_gpio);
 		udelay(1000);
 		/*LED EN Power on*/
@@ -360,7 +360,7 @@ static int lcm_prepare(struct drm_panel *panel)
 				__func__, PTR_ERR(ctx->leden_gpio));
 			return PTR_ERR(ctx->leden_gpio);
 		}
-		gpiod_set_value(ctx->leden_gpio, 1);
+		gpiod_set_value_cansleep(ctx->leden_gpio, 1);
 		devm_gpiod_put(ctx->dev, ctx->leden_gpio);
 		ktz8863a_bl_bias_conf();
 		ktz8863a_bias_enable(1);
@@ -373,7 +373,7 @@ static int lcm_prepare(struct drm_panel *panel)
 				__func__, PTR_ERR(ctx->dvdd_gpio));
 			return PTR_ERR(ctx->dvdd_gpio);
 		}
-		gpiod_set_value(ctx->dvdd_gpio, 1);
+		gpiod_set_value_cansleep(ctx->dvdd_gpio, 1);
 		devm_gpiod_put(ctx->dev, ctx->dvdd_gpio);
 	}
 	udelay(10*1000);
@@ -963,7 +963,7 @@ static int panel_ext_reset(struct drm_panel *panel, int on)
 			__func__, PTR_ERR(ctx->reset_gpio));
 		return PTR_ERR(ctx->reset_gpio);
 	}
-	gpiod_set_value(ctx->reset_gpio, on);
+	gpiod_set_value_cansleep(ctx->reset_gpio, on);
 	devm_gpiod_put(ctx->dev, ctx->reset_gpio);
 	return 0;
 }
