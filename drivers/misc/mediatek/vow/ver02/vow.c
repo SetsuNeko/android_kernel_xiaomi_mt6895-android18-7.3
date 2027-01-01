@@ -651,6 +651,11 @@ static int vow_service_CopyModel(int slot)
 	vowserv.vow_speaker_model[slot].id = vowserv.vow_info_apuser[0];
 	vowserv.vow_speaker_model[slot].keyword = vowserv.vow_info_apuser[1];
 	vowserv.vow_speaker_model[slot].uuid = vowserv.vow_info_apuser[5];
+	if (vowserv.vow_speaker_model[slot].uuid == 71) {
+		/* SCP VOW 2.2.8 (xaga) only initializes MTK engine (0x4d = 77) */
+		VOWDRV_DEBUG("vow CopyModel: remap uuid 71 -> 77 (0x4d) for SCP VOW 2.2.8\n");
+		vowserv.vow_speaker_model[slot].uuid = 77;
+	}
 	vowserv.vow_speaker_model[slot].model_size = vowserv.vow_info_apuser[3];
 
 	return 0;
@@ -805,8 +810,14 @@ static bool vow_service_SetSpeakerModel(unsigned long arg)
 #endif
 
 	I = vow_service_FindFreeSpeakerModel();
-	if (I == -1)
-		return false;
+	if (I == -1) {
+		VOWDRV_DEBUG("vow SetSPKModel: slots full, evicting slot 0 (id=%d)\n",
+			     vowserv.vow_speaker_model[0].id);
+		vow_service_ReleaseSpeakerModel(vowserv.vow_speaker_model[0].id);
+		I = vow_service_FindFreeSpeakerModel();
+		if (I == -1)
+			return false;
+	}
 
 	if (vow_service_GetParameter(arg) != 0)
 		return false;
@@ -2369,12 +2380,32 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 		VOW_ASSERT(timeout != VOW_RECOVERY_WAIT);
 	}
 
+	/* Unwrap VOW 3.0 userspace ioctl wrapper: struct { u64 magic (0xdeadbeef); u64 real_arg; } */
+	if (arg > 0x10000UL && access_ok((const void __user *)arg, sizeof(u64) * 2)) {
+		u64 vow3_hdr[2] = {0, 0};
+		if (!copy_from_user(vow3_hdr, (const void __user *)arg, sizeof(vow3_hdr)) &&
+		    (u32)vow3_hdr[0] == 0xdeadbeefU) {
+			arg = (unsigned long)vow3_hdr[1];
+		}
+	}
+
 	//VOWDRV_DEBUG("%s(), cmd = %u, arg = %lu\n", __func__, cmd, arg);
 	switch ((unsigned int)cmd) {
 	case VOW_SET_CONTROL:
 		switch (arg) {
 		case VOWControlCmd_Init:
 			VOWDRV_DEBUG("VOW_SET_CONTROL Init");
+			if (init_flag == 1) {
+				int slot_i;
+				if (VowDrv_GetHWStatus() == VOW_PWR_ON) {
+					VowDrv_EnableHW(0);
+					vow_service_Disable();
+				}
+				for (slot_i = 0; slot_i < MAX_VOW_SPEAKER_MODEL; slot_i++) {
+					if (vowserv.vow_speaker_model[slot_i].flag)
+						vow_service_ReleaseSpeakerModel(vowserv.vow_speaker_model[slot_i].id);
+				}
+			}
 			vow_service_Init();
 			break;
 		case VOWControlCmd_Reset:
@@ -2497,7 +2528,12 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 		VOWDRV_DEBUG("VOW_CHECK_STATUS(%lu)", arg);
 		break;
 	case VOW_RECOG_ENABLE:
-		pr_debug("+VOW_RECOG_ENABLE(%lu)+", arg);
+		/* Unpack VOW 3.0 bitfield (0xabcd0000 magic + upper flags) to ver02 (mtkif[3:0] | ch[4]) */
+		if (arg >= 0x100UL)
+			arg = (arg & 0x0FUL) | (((arg >> 4) & 0x1UL) << 4);
+		if ((arg & 0x0FUL) == VOW_MTKIF_NONE)
+			arg = (arg & ~0x0FUL) | VOW_MTKIF_AMIC;
+		VOWDRV_DEBUG("+VOW_RECOG_ENABLE(%lu)+\n", arg);
 		pr_debug("KERNEL_VOW_DRV_VER %s", KERNEL_VOW_DRV_VER);
 		if (!VowDrv_CheckMtkifType((unsigned int)arg)) {
 			pr_debug("+VOW_RECOG_ENABLE fail");
@@ -2510,7 +2546,9 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 		pr_debug("-VOW_RECOG_ENABLE(%lu)-", arg);
 		break;
 	case VOW_RECOG_DISABLE:
-		pr_debug("+VOW_RECOG_DISABLE(%lu)+", arg);
+		if (arg >= 0x100UL)
+			arg = (arg & 0x0FUL) | (((arg >> 4) & 0x1UL) << 4);
+		VOWDRV_DEBUG("+VOW_RECOG_DISABLE(%lu)+\n", arg);
 		if (!VowDrv_CheckMtkifType((unsigned int)arg)) {
 			pr_debug("+VOW_RECOG_DISABLE fail");
 			break;
@@ -2615,8 +2653,17 @@ static long VowDrv_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 	}
 		break;
 #endif
+	case _IOW(VOW_IOC_MAGIC, 0x19, unsigned int):
+		/* VOW 3.0 ListenScpRecoverThread blocking ioctl: sleep interruptibly so it uses 0% CPU */
+		if (msleep_interruptible(200))
+			ret = -ERESTARTSYS;
+		break;
+	case _IOW(VOW_IOC_MAGIC, 0x1c, unsigned int):
+	case _IOW(VOW_IOC_MAGIC, 0x1d, unsigned int):
+		/* VOW 3.0 optional config ioctls (dual_ch_transfer / wakeup_cmd_delay): no-op on ver02 */
+		break;
 	default:
-		VOWDRV_DEBUG("vow WrongParameter(%lu)", arg);
+		pr_debug_ratelimited("vow WrongParameter(cmd=0x%x, arg=%lu)\n", cmd, arg);
 		break;
 	}
 	return ret;
