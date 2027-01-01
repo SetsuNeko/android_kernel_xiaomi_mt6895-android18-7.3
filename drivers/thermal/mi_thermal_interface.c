@@ -378,6 +378,17 @@ static ssize_t thermal_board_sensor_temp_show(struct device *dev,
 					      struct device_attribute *attr,
 					      char *buf)
 {
+	if (board_sensor_temp[0] == '\0') {
+		struct thermal_zone_device *tz;
+		int temp = 30000;
+
+		tz = thermal_zone_get_zone_by_name("mtktsAP");
+		if (IS_ERR(tz))
+			tz = thermal_zone_get_zone_by_name("battery");
+		if (!IS_ERR(tz))
+			thermal_zone_get_temp(tz, &temp);
+		return snprintf(buf, PAGE_SIZE, "%d\n", temp);
+	}
 	return snprintf(buf, PAGE_SIZE, "%s\n", board_sensor_temp);
 }
 

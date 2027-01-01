@@ -128,17 +128,12 @@ static int dsp_wakelock_set(struct snd_kcontrol *kcontrol,
 
 	mutex_lock(&adsp_wakelock_lock);
 	if (val) {
-		adsp_wakelock_count++;
-		if (adsp_wakelock_count == 1)
-			aud_wake_lock(adsp_audio_wakelock);
+		/* Bounded 5s wakeup lock prevents permanent Deep Sleep block on unbalanced HAL calls */
+		adsp_wakelock_count = 1;
+		__pm_wakeup_event(adsp_audio_wakelock, 5000);
 	} else {
-		adsp_wakelock_count--;
-		if (adsp_wakelock_count == 0)
-			aud_wake_unlock(adsp_audio_wakelock);
-		if (adsp_wakelock_count < 0) {
-			pr_info("%s not paired", __func__);
-			adsp_wakelock_count = 0;
-		}
+		adsp_wakelock_count = 0;
+		aud_wake_unlock(adsp_audio_wakelock);
 	}
 	mutex_unlock(&adsp_wakelock_lock);
 	return 0;
